@@ -290,6 +290,21 @@ else ifeq ($(platform), libnx)
    CFLAGS += -std=gnu11
    STATIC_LINKING = 1
 
+# Nintendo Switch 2 (libounce)
+else ifeq ($(platform), libounce)
+   include $(DEVKITPRO)/libounce/switch2_rules
+   # drako3d, deko3d for this console, where devkitPro has it
+   HAVE_HW_DEKO3D ?= $(if $(wildcard $(LIBNX)/include/drako3d.h),1,0)
+   TARGET     := $(TARGET_NAME)_libretro_$(platform).elf
+   TARGET_NRO := $(TARGET:.elf=.nro)
+   # CPPFLAGS, from switch2vars.sh, has where libounce's headers and the ports' are
+   CFLAGS     += -DSWITCH=1 -D__SWITCH__=1 -D__SWITCH2__ -DHAVE_LIBNX=1 $(CPPFLAGS) -std=gnu11
+   fpic       := -fPIC
+   SHARED     := -shared -Wl,--version-script=$(CORE_DIR)/link.T
+   LDFLAGS    += -Wl,-soname,$(TARGET_NRO)
+   GLES       := 1
+   GL_LIB     := -lGLESv2
+
 # Classic Platforms ####################
 # Platform affix = classic_<ISA>_<µARCH>
 # Help at https://modmyclassic.com/comp
@@ -774,7 +789,7 @@ ifeq ($(platform), theos_ios)
    ${LIBRARY_NAME}_FILES = $(SOURCES_C)
    include $(THEOS_MAKE_PATH)/library.mk
 else
-all: $(TARGET)
+all: $(TARGET) $(TARGET_NRO)
 
 $(TARGET): $(OBJECTS)
 ifeq ($(STATIC_LINKING), 1)
@@ -790,7 +805,7 @@ clean-objs:
 	rm -rf $(OBJECTS)
 
 clean:
-	rm -f $(TARGET) $(OBJECTS)
+	rm -f $(TARGET) $(TARGET_NRO) $(OBJECTS)
 
 .PHONY: clean
 endif

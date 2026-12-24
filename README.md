@@ -24,7 +24,7 @@ The `Renderer` core option picks what draws the picture:
 | `OpenGL 1.x`, `ARB2`, `ES2`, `ES3`, `ES3.1` | OpenGL 1.1 to 4.x, or on OpenGL ES builds 2.0 to 3.1 |
 | `Vulkan` | Vulkan 1.0 and up |
 | `Direct3D 9`, `11`, `12` | the frontend's Direct3D device (Windows) |
-| `deko3d` | the frontend's deko3d device (Nintendo Switch) |
+| `deko3d` | the frontend's deko3d device (Nintendo Switch and Switch 2) |
 
 With Vulkan and Direct3D 12 the frontend's temporal upscaler (DLSS, FSR,
 XeSS) sets the size the core draws at, and gets the depth and motion of

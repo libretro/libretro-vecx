@@ -14,7 +14,8 @@
  * against the lists still to run and the image the frontend holds.  With
  * HOST_DK_SKIP=n the frontend looks at every n-th frame alone, and its
  * sync index stands still meanwhile; with HOST_DK_NOMEM=n the core's n-th
- * allocation for the GPU fails.
+ * allocation for the GPU fails.  Built with __SWITCH2__ the device is that
+ * console's, with its origin at the upper left.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +59,13 @@ void      real_dkCmdBufClearColor(DkCmdBuf, uint32_t, uint32_t, const void *); /
 void      real_dkCmdBufDrawIndexed(DkCmdBuf, DkPrimitive, uint32_t, uint32_t, uint32_t, int32_t, uint32_t); /* REAL */
 void      real_dkCmdBufCopyBufferToImage(DkCmdBuf, DkCopyBuf const *, DkImageView const *, DkImageRect const *, uint32_t); /* REAL */
 void      real_dkQueueSubmitCommands(DkQueue, DkCmdList); /* REAL */
+
+/* RetroArch's device: libretro_deko3d.h */
+#ifdef __SWITCH2__
+#define DEVICE_LOWER_LEFT 0
+#else
+#define DEVICE_LOWER_LEFT 1
+#endif
 
 #define SYNC_INDICES 3
 #define MAX_MAPS  256
@@ -937,11 +945,12 @@ int host_dk_start(void)
    glGenBuffers(1, &gl_vb);
    glGenBuffers(1, &gl_ib);
    glGenBuffers(1, &gl_ub);
-   glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+   glClipControl(DEVICE_LOWER_LEFT ? GL_LOWER_LEFT : GL_UPPER_LEFT, GL_ZERO_TO_ONE);
 
    /* as RetroArch makes it */
    dkDeviceMakerDefaults(&m);
-   m.flags                   = DkDeviceFlags_DepthZeroToOne | DkDeviceFlags_OriginLowerLeft;
+   m.flags                   = DkDeviceFlags_DepthZeroToOne
+                             | (DEVICE_LOWER_LEFT ? DkDeviceFlags_OriginLowerLeft : DkDeviceFlags_OriginUpperLeft);
    iface.interface_type      = RETRO_HW_RENDER_INTERFACE_DEKO3D;
    iface.interface_version   = RETRO_HW_RENDER_INTERFACE_DEKO3D_VERSION;
    iface.device              = dkDeviceCreate(&m);
@@ -978,7 +987,7 @@ int host_dk_read(unsigned char *rgb, unsigned w, unsigned h, int bottom_left)
    dkFenceWait(&shown.acquire, -1);
    frontend_waits = 0;
    im = image_at(dkImageGetGpuAddr(&shown.image));
-   if (!im || !im->drawn || !(im->flags & DkImageFlags_Usage2DEngine) || !bottom_left
+   if (!im || !im->drawn || !(im->flags & DkImageFlags_Usage2DEngine) || !bottom_left != !DEVICE_LOWER_LEFT
          || shown.w != w || shown.h != h || shown.x || shown.y || im->w != shown.full_w || im->h != shown.full_h)
       return 0;
    if (!rgb)
@@ -990,7 +999,7 @@ int host_dk_read(unsigned char *rgb, unsigned w, unsigned h, int bottom_left)
    glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, px);
    for (y = 0; y < h; y++)
       for (x = 0; x < w; x++)
-         memcpy(rgb + ((size_t)y * w + x) * 3, px + ((size_t)(h - 1 - y) * w + x) * 4, 3);
+         memcpy(rgb + ((size_t)y * w + x) * 3, px + ((size_t)(bottom_left ? h - 1 - y : y) * w + x) * 4, 3);
    free(px);
    /* the target is bound again by the next list, as the queue has it */
    return 1;

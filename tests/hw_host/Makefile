@@ -136,8 +136,9 @@ check-d3d: hw_host_d3d.exe
 # (deko3d/), and what it lets through OpenGL draws, a frame behind
 # (hw_host_dk.c).  Fails on a call the library would refuse, a wait for
 # the GPU, memory written or given back that the GPU has still to use, no
-# way on where there is no memory, and a picture that is not ES3's.  Where the frontend has no deko3d linked in,
-# the same core has to load and software to take over.
+# way on where there is no memory, and a picture that is not ES3's, on the
+# Switch's device or the Switch 2's.  Where the frontend has no deko3d
+# linked in, the same core has to load and software to take over.
 #
 #   git clone https://github.com/devkitPro/deko3d
 #   git clone https://github.com/devkitPro/dekotools   (built with meson)
@@ -153,16 +154,28 @@ hw_host_dk: hw_host.c hw_host_vk.c hw_host_dk.c hw_host.h libdeko3d_host.a
 	$(CC) $(CFLAGS) $(DKFLAGS) -rdynamic -o $@ hw_host.c hw_host_vk.c hw_host_dk.c \
 	   -Wl,--whole-archive libdeko3d_host.a -Wl,--no-whole-archive -lstdc++ -ldl -lEGL -lGL -lvulkan -lm
 
-vecx_deko3d.so: FORCE
-	$(CC) -shared -fPIC -O2 -g -std=gnu11 $(if $(SAN),-fsanitize=$(SAN)) -D__LIBRETRO__ -DINLINE=inline -DHAVE_STDINT_H -DHAVE_STRINGS_H \
+# the Switch 2's library is deko3d under another name
+s2/drako3d.h:
+	@mkdir -p s2; echo '#include <deko3d.h>' > $@
+
+hw_host_dk_s2: hw_host.c hw_host_vk.c hw_host_dk.c hw_host.h libdeko3d_host.a s2/drako3d.h
+	$(CC) $(CFLAGS) -D__SWITCH2__ -Is2 $(DKFLAGS) -rdynamic -o $@ hw_host.c hw_host_vk.c hw_host_dk.c \
+	   -Wl,--whole-archive libdeko3d_host.a -Wl,--no-whole-archive -lstdc++ -ldl -lEGL -lGL -lvulkan -lm
+
+vecx_deko3d_s2.so: S2 = -D__SWITCH2__ -Is2
+vecx_deko3d_s2.so: s2/drako3d.h
+vecx_deko3d.so vecx_deko3d_s2.so: FORCE
+	$(CC) $(S2) -shared -fPIC -O2 -g -std=gnu11 $(if $(SAN),-fsanitize=$(SAN)) -D__LIBRETRO__ -DINLINE=inline -DHAVE_STDINT_H -DHAVE_STRINGS_H \
 	   -DHAVE_INTTYPES_H -DHAVE_HW_RENDER -DHAVE_HW_GL -DHAVE_HW_DEKO3D -I../.. -I../../libretro-common/include \
 	   -I$(DEKO3D)/include -o $@ $(addprefix ../../,e6809.c vecx_psg.c libretro.c vecx.c hw/hw_main.c hw/hw_gl.c hw/hw_dk.c) -lm
 
-check-deko3d: hw_host hw_host_dk vecx_deko3d.so
+check-deko3d: hw_host hw_host_dk hw_host_dk_s2 vecx_deko3d.so vecx_deko3d_s2.so
 	@test -f check_es3_0993.ppm || { echo "run check first: its pictures are what these are held up against"; exit 1; }; \
 	$(RUN); h="./hw_host_dk ./vecx_deko3d.so"; \
 	run $$h $(PLAY) out=check_cmp driver=deko3d against=check_es3 expect="deko3d renderer"; \
 	echo "deko3d: $$(grep -c '^against' check.txt) pictures like OpenGL's"; \
+	run ./hw_host_dk_s2 ./vecx_deko3d_s2.so $(PLAY) out=check_cmp driver=deko3d against=check_es3 expect="deko3d renderer"; \
+	echo "deko3d, the Switch 2's: $$(grep -c '^against' check.txt) pictures like OpenGL's"; \
 	run $$h $(PLAY) out=check_cmp driver=deko3d vecx_line_brightness=20 vecx_bloom_width=16x \
 	   vecx_line_color=Green against=check_br; \
 	run $$h $(PLAY) out=check_cmp driver=deko3d hdr=1 vecx_color_format=hdr10 against=check_es3; \
@@ -185,7 +198,8 @@ check-deko3d: hw_host hw_host_dk vecx_deko3d.so
 FORCE:
 
 clean:
-	rm -f hw_host_dk libdeko3d_host.a vecx_deko3d.so
+	rm -f hw_host_dk hw_host_dk_s2 libdeko3d_host.a vecx_deko3d.so vecx_deko3d_s2.so
+	rm -rf s2
 	rm -f hw_host hw_host_d3d.exe d3d12.dll d3d12core.dll check_*.ppm check.txt check.log vkd3d-proton.cache
 	rm -rf check_wine
 

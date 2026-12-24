@@ -249,6 +249,10 @@ static int try_renderer(enum vhw_renderer r)
       case VHW_DEKO3D:
          vhw_render_cb.context_type  = RETRO_HW_CONTEXT_DEKO3D;
          vhw_render_cb.version_major = 1;
+#ifdef __SWITCH2__
+         /* the device's origin is the upper left there: libretro_deko3d.h */
+         vhw_render_cb.bottom_left_origin = false;
+#endif
          break;
       default:
          select_renderer(VHW_SOFTWARE);
