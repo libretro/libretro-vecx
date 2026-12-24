@@ -1,7 +1,7 @@
 /*
  * hw_rhi.h: the line between what turns the Vectrex's list of vectors
  * into quads (hw_main.c) and the renderers that draw them (hw_gl.c,
- * hw_vk.c, hw_d3d9.c, hw_d3d11.c, hw_d3d12.c).
+ * hw_vk.c, hw_d3d9.c, hw_d3d11.c, hw_d3d12.c, hw_dk.c).
  *
  * A frame is one stream of quads, written straight into memory the
  * renderer lends, drawn twice: wide and dim for the glow, then narrow
@@ -85,7 +85,8 @@ enum vhw_renderer
    VHW_VULKAN,
    VHW_D3D9,
    VHW_D3D11,
-   VHW_D3D12
+   VHW_D3D12,
+   VHW_DEKO3D
 };
 
 extern const vhw_backend_t vhw_backend_gl;
@@ -93,6 +94,7 @@ extern const vhw_backend_t vhw_backend_vk;
 extern const vhw_backend_t vhw_backend_d3d9;
 extern const vhw_backend_t vhw_backend_d3d11;
 extern const vhw_backend_t vhw_backend_d3d12;
+extern const vhw_backend_t vhw_backend_dk;
 
 /* --- hw_main.c, for the renderers --------------------------------------- */
 

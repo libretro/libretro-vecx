@@ -7,6 +7,7 @@
 #   SPIR-V  hw/spirv/*.h   Vulkan       glslangValidator
 #   DXBC    hw/dxbc/*.h    Direct3D 11  vkd3d-compiler (1.10 or later), or fxc
 #   DXIL    hw/dxil/*.h    Direct3D 12  dxc
+#   DKSH    hw/dksh/*.h    deko3d       uam (devkitPro's); left as it is without one
 #
 # hw_gl.c and hw_d3d9.c have their GLSL and HLSL in themselves.  This is a
 # developer's tool: no build runs it, and the core links nothing of it, no
@@ -16,13 +17,14 @@
 # sources.
 #
 #   ./compile.sh         from tools/hw_shaders
-#   VKD3D=<path> DXC=<path> ./compile.sh
+#   VKD3D=<path> DXC=<path> UAM=<path> ./compile.sh
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 src="$here/../../hw/shaders"
 out="$here/../../hw"
 VKD3D=${VKD3D:-vkd3d-compiler}
 DXC=${DXC:-dxc}
+UAM=${UAM:-uam}
 
 have() { command -v "$1" > /dev/null 2>&1; }
 have glslangValidator || { echo "glslangValidator not found (glslang-tools)" >&2; exit 1; }
@@ -30,6 +32,7 @@ have spirv-cross     || { echo "spirv-cross not found" >&2; exit 1; }
 have "$VKD3D" && "$VKD3D" --print-source-types 2>/dev/null | grep -q '^ *hlsl ' \
 	|| { echo "an HLSL-capable vkd3d-compiler not found (set VKD3D=)" >&2; exit 1; }
 have "$DXC" || { echo "dxc not found (set DXC=)" >&2; exit 1; }
+have "$UAM" || echo "note: uam not found (set UAM=), DKSH not built" >&2
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -57,10 +60,11 @@ emit() {
 	} > "$3"
 }
 
-mkdir -p "$out/spirv" "$out/dxbc" "$out/dxil"
+mkdir -p "$out/spirv" "$out/dxbc" "$out/dxil" "$out/dksh"
 glslang_by=$(glslangValidator --version | head -n 1)
 vkd3d_by=$("$VKD3D" --version | head -n 1)
 dxc_by=$("$DXC" --version 2>/dev/null | head -n 1)
+uam_by=$("$UAM" --version 2>&1 | head -n 1 | sed 's/ - Built on.*//' || true)
 
 echo "$variants" | while read -r name file stage profile define; do
 	[ -z "$name" ] && continue
@@ -89,6 +93,19 @@ echo "$variants" | while read -r name file stage profile define; do
 	"$DXC" -nologo -T "${profile}_6_0" -E main -O3 -Fo "$tmp/$name.dxil" "$tmp/$name.sm60.hlsl" > "$tmp/log" 2>&1 \
 		|| { echo "$name: HLSL to DXIL failed"; cat "$tmp/log"; exit 1; }
 	emit "$tmp/$name.dxil" "dxil_$name" "$out/dxil/$name.h" "$file" "$dxc_by"
+
+	case $name in
+		line_*)      # deko3d has no HDR and no upscaler
+			if have "$UAM"; then
+				# bindings are the stage's own there, with no sets
+				sed 's/set = [0-9]*, *//' "$src/$file" > "$tmp/$name.glsl"
+				"$UAM" -s "$stage" -o "$tmp/$name.dksh" "$tmp/$name.glsl" > "$tmp/log" 2>&1 \
+					|| { echo "$name: GLSL to DKSH failed"; cat "$tmp/log"; exit 1; }
+				# a warning from uam is a construct the GPU only approximates
+				[ ! -s "$tmp/log" ] || { echo "$name: uam warned"; cat "$tmp/log"; exit 1; }
+				emit "$tmp/$name.dksh" "dksh_$name" "$out/dksh/$name.h" "$file" "$uam_by"
+			fi ;;
+	esac
 
 	[ -n "$KEEP" ] && cp "$tmp/$name.sm50.hlsl" "$KEEP/" 2>/dev/null || true
 	echo "$name: $(stat -c %s "$tmp/$name.spv") bytes SPIR-V"

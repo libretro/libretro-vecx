@@ -7,7 +7,7 @@
  * console's own ROM, and measures the frames.
  *
  *   hw_host <core> [frames=N] [out=prefix] [dump=a,b,c] [hash=1]
- *           [against=prefix [near=N] [off=N]] [driver=none|gl|core|vulkan|d3d11|...]
+ *           [against=prefix [near=N] [off=N]] [driver=none|gl|core|vulkan|d3d11|deko3d|...]
  *           [lend=N] [nodupe=1] [no1555=1] [no565=1] [upscale=WxH [follow=N]] [hdr=1] [unread=1]
  *           [without=start of a function's name] [set=key:value@frame ...] [save=N load=N] [press=N]
  *           [expect=text in the log] [option=value ...]
@@ -424,6 +424,8 @@ static bool accepts(enum retro_hw_context_type type)
       return false;
    if (preferred == RETRO_HW_CONTEXT_VULKAN)
       return type == RETRO_HW_CONTEXT_VULKAN;
+   if (preferred == RETRO_HW_CONTEXT_DEKO3D)
+      return type == RETRO_HW_CONTEXT_DEKO3D;
    return gl || type == RETRO_HW_CONTEXT_VULKAN;
 #endif
 }
@@ -557,6 +559,10 @@ static bool environment(unsigned cmd, void *data)
          *(const struct retro_hw_render_interface **)data = host_d3d_interface();
 #else
          *(const struct retro_hw_render_interface **)data = host_vk_interface();
+#ifdef HOST_DEKO3D
+         if (hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
+            *(const struct retro_hw_render_interface **)data = host_dk_interface();
+#endif
 #endif
          return *(void **)data != NULL;
       case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE:
@@ -625,6 +631,10 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
       pictures++;
    if (data && (dump || want_hash || up_w))
       rgb = (unsigned char *)malloc((size_t)w * h * 3);
+#ifdef HOST_DEKO3D
+   if (!data && hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
+      host_dk_repeat();
+#endif
    if (data == RETRO_HW_FRAME_BUFFER_VALID)
    {
       int ok = 0;
@@ -634,6 +644,10 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
       drawing = 0;
       if (hw.context_type == RETRO_HW_CONTEXT_VULKAN)
          ok = host_vk_read(rgb, w, h);
+#ifdef HOST_DEKO3D
+      else if (hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
+         ok = host_dk_read(rgb, w, h, hw.bottom_left_origin);
+#endif
       else
          ok = gl_read(rgb, w, h);
 #endif
@@ -766,7 +780,8 @@ int main(int argc, char **argv)
             : !strcmp(val, "vulkan") ? RETRO_HW_CONTEXT_VULKAN
             : !strcmp(val, "d3d9")   ? RETRO_HW_CONTEXT_D3D9
             : !strcmp(val, "d3d11")  ? RETRO_HW_CONTEXT_D3D11
-            : !strcmp(val, "d3d12")  ? RETRO_HW_CONTEXT_D3D12 : RETRO_HW_CONTEXT_DUMMY;
+            : !strcmp(val, "d3d12")  ? RETRO_HW_CONTEXT_D3D12
+            : !strcmp(val, "deko3d") ? RETRO_HW_CONTEXT_DEKO3D : RETRO_HW_CONTEXT_DUMMY;
       else if (!strcmp(argv[i], "dump"))
       {
          char *p = val;
@@ -829,6 +844,15 @@ int main(int argc, char **argv)
 #ifdef HOST_D3D
       ok = host_d3d_start(hw.context_type);
 #else
+#ifdef HOST_DEKO3D
+      if (hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
+         ok = host_dk_start();
+      else
+#else
+      if (hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
+         ok = 1;       /* a frontend with no deko3d in it: the core has to notice */
+      else
+#endif
       ok = hw.context_type == RETRO_HW_CONTEXT_VULKAN ? host_vk_start() : gl_start();
 #endif
       if (!ok)
@@ -899,6 +923,10 @@ int main(int argc, char **argv)
 #else
    if (have_hw && hw.context_type == RETRO_HW_CONTEXT_VULKAN && !host_vk_stop())
       fail("Vulkan");
+#ifdef HOST_DEKO3D
+   if (have_hw && hw.context_type == RETRO_HW_CONTEXT_DEKO3D && !host_dk_stop())
+      fail("deko3d");
+#endif
 #endif
    free(state);
    free(lent);

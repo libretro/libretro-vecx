@@ -131,8 +131,62 @@ check-d3d: hw_host_d3d.exe
 	run $(D3DHOST) $(UPSCALE) driver=d3d12; grep '^upscaler' check.txt; \
 	echo "hw_host: Direct3D passed"
 
+# The deko3d renderer, against devkitPro's own library: its sources are
+# built for this machine with its checks on, over a stand-in for libnx
+# (deko3d/), and what it lets through OpenGL draws, a frame behind
+# (hw_host_dk.c).  Fails on a call the library would refuse, a wait for
+# the GPU, memory written or given back that the GPU has still to use, no
+# way on where there is no memory, and a picture that is not ES3's.  Where the frontend has no deko3d linked in,
+# the same core has to load and software to take over.
+#
+#   git clone https://github.com/devkitPro/deko3d
+#   git clone https://github.com/devkitPro/dekotools   (built with meson)
+#   make -C tests/hw_host check-deko3d DEKO3D=/path/to/deko3d DEKOTOOLS=/path/to/dekotools/build
+DEKO3D    ?= deko3d-sources
+DEKOTOOLS ?=
+DKFLAGS    = -Ideko3d -I$(DEKO3D)/include -DHOST_DEKO3D
+
+libdeko3d_host.a: deko3d/build.sh deko3d/switch.h hw_host_dk.c
+	DEKO3D=$(DEKO3D) DEKOTOOLS=$(DEKOTOOLS) deko3d/build.sh
+
+hw_host_dk: hw_host.c hw_host_vk.c hw_host_dk.c hw_host.h libdeko3d_host.a
+	$(CC) $(CFLAGS) $(DKFLAGS) -rdynamic -o $@ hw_host.c hw_host_vk.c hw_host_dk.c \
+	   -Wl,--whole-archive libdeko3d_host.a -Wl,--no-whole-archive -lstdc++ -ldl -lEGL -lGL -lvulkan -lm
+
+vecx_deko3d.so: FORCE
+	$(CC) -shared -fPIC -O2 -g -std=gnu11 $(if $(SAN),-fsanitize=$(SAN)) -D__LIBRETRO__ -DINLINE=inline -DHAVE_STDINT_H -DHAVE_STRINGS_H \
+	   -DHAVE_INTTYPES_H -DHAVE_HW_RENDER -DHAVE_HW_GL -DHAVE_HW_DEKO3D -I../.. -I../../libretro-common/include \
+	   -I$(DEKO3D)/include -o $@ $(addprefix ../../,e6809.c vecx_psg.c libretro.c vecx.c hw/hw_main.c hw/hw_gl.c hw/hw_dk.c) -lm
+
+check-deko3d: hw_host hw_host_dk vecx_deko3d.so
+	@test -f check_es3_0993.ppm || { echo "run check first: its pictures are what these are held up against"; exit 1; }; \
+	$(RUN); h="./hw_host_dk ./vecx_deko3d.so"; \
+	run $$h $(PLAY) out=check_cmp driver=deko3d against=check_es3 expect="deko3d renderer"; \
+	echo "deko3d: $$(grep -c '^against' check.txt) pictures like OpenGL's"; \
+	run $$h $(PLAY) out=check_cmp driver=deko3d vecx_line_brightness=20 vecx_bloom_width=16x \
+	   vecx_line_color=Green against=check_br; \
+	run $$h $(PLAY) out=check_cmp driver=deko3d hdr=1 vecx_color_format=hdr10 against=check_es3; \
+	for n in 1 3 4 50; do \
+	   HOST_DK_SKIP=$$n run $$h frames=600 press=200 driver=deko3d save=150 load=300 \
+	      set=vecx_res_hw:1648x2048@100 set=vecx_line_width:9@200 set=vecx_res_hw:434x540@250; \
+	   grep -q '^av info' check.txt || { echo "FAILED: deko3d grew past what the frontend was told"; exit 1; }; \
+	done; \
+	for n in 1 2 4; do \
+	   HOST_DK_NOMEM=$$n run $$h $(PLAY) out=check_cmp driver=deko3d against=check_s1 near=0 expect="could not start"; \
+	done; \
+	for n in 5 6 7 8 9 10 11 12; do \
+	   HOST_DK_NOMEM=$$n run $$h $(PLAY) out=check_cmp driver=deko3d against=check_es3; \
+	done; \
+	run ./hw_host ./vecx_deko3d.so $(PLAY) out=check_cmp driver=deko3d against=check_s1 near=0 \
+	   expect="built without deko3d"; \
+	run ./hw_host ./vecx_deko3d.so $(PLAY) out=check_cmp driver=core against=check_es3; \
+	echo "hw_host: deko3d passed"
+
+FORCE:
+
 clean:
+	rm -f hw_host_dk libdeko3d_host.a vecx_deko3d.so
 	rm -f hw_host hw_host_d3d.exe d3d12.dll d3d12core.dll check_*.ppm check.txt check.log vkd3d-proton.cache
 	rm -rf check_wine
 
-.PHONY: all check check-d3d clean
+.PHONY: all check check-d3d check-deko3d clean FORCE

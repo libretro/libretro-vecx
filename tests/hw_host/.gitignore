@@ -5,3 +5,6 @@ check_*
 check.txt
 check.log
 *.cache
+hw_host_dk
+*.a
+*.so

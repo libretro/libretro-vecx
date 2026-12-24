@@ -27,4 +27,13 @@ const struct retro_hw_render_interface *host_d3d_interface(void);
 int  host_d3d_read(unsigned char *rgb, unsigned w, unsigned h);
 int  host_d3d_motion(const struct retro_hw_upscaler_inputs *in, float *to, unsigned w, unsigned h);
 
+/* deko3d, with devkitPro's own library and OpenGL for the GPU.  Built in
+ * with HOST_DEKO3D. */
+int  host_dk_start(void);
+int  host_dk_stop(void);
+const struct retro_hw_render_interface *host_dk_interface(void);
+int  host_dk_read(unsigned char *rgb, unsigned w, unsigned h, int bottom_left);
+/* the frontend shows again what it has */
+void host_dk_repeat(void);
+
 #endif

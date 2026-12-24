@@ -276,6 +276,8 @@ else ifeq ($(platform), switch)
 else ifeq ($(platform), libnx)
    HAVE_HW_VULKAN = 0
    include $(DEVKITPRO)/libnx/switch_rules
+   # where devkitPro has it
+   HAVE_HW_DEKO3D ?= $(if $(wildcard $(LIBNX)/include/deko3d.h),1,0)
    PORTLIBS := $(PORTLIBS_PATH)/switch
    EXT=a
    TARGET := $(TARGET_NAME)_libretro_$(platform).$(EXT)

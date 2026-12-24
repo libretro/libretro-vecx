@@ -24,6 +24,7 @@ The `Renderer` core option picks what draws the picture:
 | `OpenGL 1.x`, `ARB2`, `ES2`, `ES3`, `ES3.1` | OpenGL 1.1 to 4.x, or on OpenGL ES builds 2.0 to 3.1 |
 | `Vulkan` | Vulkan 1.0 and up |
 | `Direct3D 9`, `11`, `12` | the frontend's Direct3D device (Windows) |
+| `deko3d` | the frontend's deko3d device (Nintendo Switch) |
 
 With Vulkan and Direct3D 12 the frontend's temporal upscaler (DLSS, FSR,
 XeSS) sets the size the core draws at, and gets the depth and motion of
@@ -31,11 +32,12 @@ every vector. `Color Format` set to `30-bit (HDR10)` keeps what is brighter
 than white, on ES3, ES3.1, Vulkan, Direct3D 11 and Direct3D 12.
 
 The renderers are in `hw/`, and `hw/hw_rhi.h` is where they meet the rest.
-Vulkan, Direct3D 11 and Direct3D 12 carry SPIR-V, DXBC and DXIL, made from
-`hw/shaders` by `tools/hw_shaders/compile.sh`; `tools/hw_shaders/check.sh`
+Vulkan, Direct3D 11 and 12 and deko3d carry SPIR-V, DXBC, DXIL and DKSH, made
+from `hw/shaders` by `tools/hw_shaders/compile.sh`; `tools/hw_shaders/check.sh`
 tells whether they are up to date. The GLSL and ARB programs in
 `hw/hw_gl.c` and the HLSL in `hw/hw_d3d9.c` are kept equal to `hw/shaders`
-by hand. `make -C tests/hw_host check` holds all of them to one picture.
+by hand. `make -C tests/hw_host check` holds all of them to one picture, with
+`check-d3d` and `check-deko3d` for those that need more than Linux has.
 
 Authors
 -------
