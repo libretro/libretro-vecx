@@ -1,0 +1,7 @@
+hw_host
+*.exe
+*.dll
+check_*
+check.txt
+check.log
+*.cache

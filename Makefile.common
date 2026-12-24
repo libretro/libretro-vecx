@@ -14,28 +14,41 @@ else
    COREDEFINES += -DINLINE=inline
 endif
 
-ifeq ($(HAS_GPU), 1)
-	COREDEFINES += -DHAS_GPU
-endif
-
 SOURCES_C  := $(CORE_DIR)/e6809.c \
               $(CORE_DIR)/vecx_psg.c \
               $(CORE_DIR)/libretro.c \
               $(CORE_DIR)/vecx.c
 
+# Hardware renderers (hw).  HAS_GPU builds what they share and OpenGL, or
+# with GLES=1 OpenGL ES; the others are switches of their own, set by the
+# platform in Makefile.libretro.  All are reached through the frontend, so
+# none needs a system header or library; but OpenGL ES 2.0's own functions
+# are linked, for frontends that cannot look them up.  Vulkan, Direct3D 11
+# and 12 carry their shaders as SPIR-V, DXBC and DXIL
+# (tools/hw_shaders/compile.sh makes them) and link no shader compiler.
 ifeq ($(HAS_GPU), 1)
-   INCFLAGS   += -I$(LIBRETRO_COMM_DIR)/include
-   SOURCES_C  += $(LIBRETRO_COMM_DIR)/glsym/rglgen.c
-
+   HAVE_HW_VULKAN ?= 1
+   COREDEFINES += -DHAVE_HW_RENDER -DHAVE_HW_GL
+   SOURCES_C   += $(CORE_DIR)/hw/hw_main.c \
+                  $(CORE_DIR)/hw/hw_gl.c
    ifeq ($(GLES), 1)
-      COREDEFINES += -DHAVE_OPENGLES2
+      COREDEFINES += -DHAVE_OPENGLES
    endif
-ifneq ($(STATIC_LINKING),1)
-   ifeq ($(GLES), 1)
-      SOURCES_C += $(LIBRETRO_COMM_DIR)/glsym/glsym_es2.c
-   else
-      SOURCES_C += $(LIBRETRO_COMM_DIR)/glsym/glsym_gl.c
+   ifeq ($(HAVE_HW_VULKAN), 1)
+      COREDEFINES += -DHAVE_HW_VULKAN
+      INCFLAGS    += -I$(CORE_DIR)/hw/vulkan-headers
+      SOURCES_C   += $(CORE_DIR)/hw/hw_vk.c
    endif
-endif
-
+   ifeq ($(HAVE_HW_D3D9), 1)
+      COREDEFINES += -DHAVE_HW_D3D9
+      SOURCES_C   += $(CORE_DIR)/hw/hw_d3d9.c
+   endif
+   ifeq ($(HAVE_HW_D3D11), 1)
+      COREDEFINES += -DHAVE_HW_D3D11
+      SOURCES_C   += $(CORE_DIR)/hw/hw_d3d11.c
+   endif
+   ifeq ($(HAVE_HW_D3D12), 1)
+      COREDEFINES += -DHAVE_HW_D3D12
+      SOURCES_C   += $(CORE_DIR)/hw/hw_d3d12.c
+   endif
 endif

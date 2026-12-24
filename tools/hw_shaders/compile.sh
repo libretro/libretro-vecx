@@ -1,0 +1,96 @@
+#!/bin/sh
+# compile.sh: the hardware renderers' shader bytecode, from one source.
+#
+# The shaders under hw/shaders are written once, in Vulkan's GLSL, and
+# every renderer that takes bytecode carries what this makes of them:
+#
+#   SPIR-V  hw/spirv/*.h   Vulkan       glslangValidator
+#   DXBC    hw/dxbc/*.h    Direct3D 11  vkd3d-compiler (1.10 or later), or fxc
+#   DXIL    hw/dxil/*.h    Direct3D 12  dxc
+#
+# hw_gl.c and hw_d3d9.c have their GLSL and HLSL in themselves.  This is a
+# developer's tool: no build runs it, and the core links nothing of it, no
+# glslang, SPIRV-Cross or HLSL compiler.  What passes between the tools is
+# in a temporary directory that is deleted on exit.  Run it after changing a shader and commit
+# the headers; check.sh fails a tree whose headers are older than their
+# sources.
+#
+#   ./compile.sh         from tools/hw_shaders
+#   VKD3D=<path> DXC=<path> ./compile.sh
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+src="$here/../../hw/shaders"
+out="$here/../../hw"
+VKD3D=${VKD3D:-vkd3d-compiler}
+DXC=${DXC:-dxc}
+
+have() { command -v "$1" > /dev/null 2>&1; }
+have glslangValidator || { echo "glslangValidator not found (glslang-tools)" >&2; exit 1; }
+have spirv-cross     || { echo "spirv-cross not found" >&2; exit 1; }
+have "$VKD3D" && "$VKD3D" --print-source-types 2>/dev/null | grep -q '^ *hlsl ' \
+	|| { echo "an HLSL-capable vkd3d-compiler not found (set VKD3D=)" >&2; exit 1; }
+have "$DXC" || { echo "dxc not found (set DXC=)" >&2; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# name  source  stage  profile  define
+variants="
+line_vert line.vert vert vs
+line_frag line.frag frag ps
+motion_vert line.vert vert vs -DMOTION
+motion_frag motion.frag frag ps
+screen_vert screen.vert vert vs
+encode_frag encode.frag frag ps
+"
+
+emit() {
+	# emit <file> <symbol> <out.h> <source> <built by>
+	{
+		echo "/* $4 - made by tools/hw_shaders/compile.sh, do not edit"
+		echo " * built by: $5"
+		echo " * source-sha256: $(sha256sum "$src/$4" | cut -d' ' -f1)"
+		echo " */"
+		echo "static const unsigned char $2[] = {"
+		od -An -tx1 -v -w16 "$1" | sed 's/ \([0-9a-f][0-9a-f]\)/ 0x\1,/g'
+		echo "};"
+	} > "$3"
+}
+
+mkdir -p "$out/spirv" "$out/dxbc" "$out/dxil"
+glslang_by=$(glslangValidator --version | head -n 1)
+vkd3d_by=$("$VKD3D" --version | head -n 1)
+dxc_by=$("$DXC" --version 2>/dev/null | head -n 1)
+
+echo "$variants" | while read -r name file stage profile define; do
+	[ -z "$name" ] && continue
+	# Vulkan takes a pass's parameters as push constants
+	glslangValidator -V --target-env vulkan1.0 -DPUSH $define -S "$stage" -o "$tmp/$name.spv" "$src/$file" > "$tmp/log" 2>&1 \
+		|| { echo "$name: GLSL to SPIR-V failed"; cat "$tmp/log"; exit 1; }
+	if have spirv-val; then
+		spirv-val --target-env vulkan1.0 "$tmp/$name.spv" || { echo "$name: SPIR-V does not validate"; exit 1; }
+	fi
+	emit "$tmp/$name.spv" "spirv_$name" "$out/spirv/$name.h" "$file" "$glslang_by"
+
+	glslangValidator -V --target-env vulkan1.0 $define -S "$stage" -o "$tmp/$name.d3d.spv" "$src/$file" > "$tmp/log" 2>&1 \
+		|| { echo "$name: GLSL to SPIR-V failed"; cat "$tmp/log"; exit 1; }
+	for sm in 50 60; do
+		spirv-cross --hlsl --shader-model $sm --output "$tmp/$name.sm$sm.hlsl" "$tmp/$name.d3d.spv" > "$tmp/log" 2>&1 \
+			|| { echo "$name: SPIR-V to HLSL (SM $sm) failed"; cat "$tmp/log"; exit 1; }
+	done
+
+	"$VKD3D" -x hlsl -b dxbc-tpf -p "${profile}_5_0" -e main -o "$tmp/$name.dxbc" "$tmp/$name.sm50.hlsl" > "$tmp/log" 2>&1 \
+		|| { echo "$name: HLSL to DXBC failed"; cat "$tmp/log"; exit 1; }
+	case $name in
+		motion_*) ;;      # Direct3D 11 has no upscaler
+		*) emit "$tmp/$name.dxbc" "dxbc_$name" "$out/dxbc/$name.h" "$file" "$vkd3d_by" ;;
+	esac
+
+	"$DXC" -nologo -T "${profile}_6_0" -E main -O3 -Fo "$tmp/$name.dxil" "$tmp/$name.sm60.hlsl" > "$tmp/log" 2>&1 \
+		|| { echo "$name: HLSL to DXIL failed"; cat "$tmp/log"; exit 1; }
+	emit "$tmp/$name.dxil" "dxil_$name" "$out/dxil/$name.h" "$file" "$dxc_by"
+
+	[ -n "$KEEP" ] && cp "$tmp/$name.sm50.hlsl" "$KEEP/" 2>/dev/null || true
+	echo "$name: $(stat -c %s "$tmp/$name.spv") bytes SPIR-V"
+done
+echo "done"

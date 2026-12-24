@@ -16,7 +16,7 @@
 #define BS_4 4
 #define BS_5 5
 
-static int16_t *dacbuf = NULL;
+static int16_t *sndbuf = NULL; /* interleaved stereo */
 
 enum
 {
@@ -113,13 +113,12 @@ static long vector_hash[VECTOR_HASH];
 
 static long fcycles;
 
-static unsigned dacsamps = 0;
 static unsigned dacset = 0;
-static unsigned psgsamps = 0;
+static unsigned sndsamps = 0;
 static unsigned psgcycs = 0;
 
-void vecx_dac_set_buffer(int16_t *buffer) {
-    dacbuf = buffer;
+void vecx_snd_set_buffer(int16_t *buffer) {
+    sndbuf = buffer;
 }
 
 unsigned char get_cart(unsigned pos)
@@ -1188,12 +1187,12 @@ int vecx_emu (long cycles)
       for (c = 0; c < icycles; c++)
       {
          if (++psgcycs % 8 == 0) {
-            // Output DAC samples
-            dacbuf[dacsamps++] = (dacset ? (int16_t)(via_ora << 8) : 0);
+            /* Mix the DAC's sample and the PSG's */
+            int16_t samp = (int16_t)((dacset ? (int16_t)(via_ora << 8) : 0) + vecx_psg_exec());
             dacset = 0;
-
-            // Output PSG samples
-            psgsamps += vecx_psg_exec();
+            sndbuf[sndsamps * 2]     = samp;
+            sndbuf[sndsamps * 2 + 1] = samp;
+            ++sndsamps;
             psgcycs = 0;
          }
 
@@ -1227,11 +1226,8 @@ int vecx_emu (long cycles)
       }
    }
 
-   vecx_snd_push(psgsamps);
-   vecx_psg_reset_buffer();
-
-   psgsamps = 0;
-   dacsamps = 0;
+   vecx_snd_push(sndsamps);
+   sndsamps = 0;
 
    return ret;
 }

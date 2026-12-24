@@ -27,19 +27,55 @@ extern "C" {
  *   frontend language definition */
 
 struct retro_core_option_definition option_defs_us[] = {
-#ifdef HAS_GPU    
+#ifdef HAVE_HW_RENDER
    {
-      "vecx_use_hw",
-      "Use Hardware Rendering",
-      "Configure the rendering method. You will need to exit and restart the emulator after changing this. (Switching to another game works but just restarting the current one doesn't.)",
+      "vecx_renderer",
+      "Renderer (Restart Required)",
+      "What draws the picture. 'Auto' draws on the GPU with the frontend's video driver, or in software if it cannot. 'Software' is the classic renderer. The OpenGL entries pick how OpenGL is used. The frontend's temporal upscaler (DLSS, FSR, XeSS) works with Vulkan and Direct3D 12.",
       {
-         { "Software", NULL},
-         { "Hardware", NULL},
+         { "auto",     "Auto" },
+         { "software", "Software" },
+#ifdef HAVE_HW_GL
+#ifndef HAVE_OPENGLES
+         { "gl1",      "OpenGL 1.x (Fixed Function)" },
+         { "arb2",     "OpenGL ARB2" },
+         { "es2",      "ES2 (OpenGL 2.1)" },
+         { "es3",      "ES3 (OpenGL 3.3 Core)" },
+         { "es31",     "ES3.1 (OpenGL 4.3 Core)" },
+#else
+         { "es2",      "OpenGL ES 2.0" },
+         { "es3",      "OpenGL ES 3.0" },
+         { "es31",     "OpenGL ES 3.1" },
+#endif
+#endif
+#ifdef HAVE_HW_VULKAN
+         { "vulkan",   "Vulkan" },
+#endif
+#ifdef HAVE_HW_D3D9
+         { "d3d9",     "Direct3D 9" },
+#endif
+#ifdef HAVE_HW_D3D11
+         { "d3d11",    "Direct3D 11" },
+#endif
+#ifdef HAVE_HW_D3D12
+         { "d3d12",    "Direct3D 12" },
+#endif
          { NULL, NULL },
       },
-      "Hardware"
+      "auto"
    },
-#endif   
+   {
+      "vecx_color_format",
+      "Color Format (Restart Required)",
+      "'30-bit (HDR10)' lets crossing lines, resting points and bright lines go above white. It needs HDR switched on in the frontend, and the ES3, ES3.1 (OpenGL Core), Vulkan, Direct3D 11 or Direct3D 12 renderer; anything else draws in 24-bit.",
+      {
+         { "24bit", "24-bit" },
+         { "hdr10", "30-bit (HDR10)" },
+         { NULL, NULL },
+      },
+      "24bit"
+   },
+#endif
    {
       "vecx_res_multi",
       "Internal Resolution Multiplier",
@@ -53,7 +89,7 @@ struct retro_core_option_definition option_defs_us[] = {
       },
       "1"
    },
-#ifdef HAS_GPU   
+#ifdef HAVE_HW_RENDER
    {
        "vecx_res_hw",
        "Hardware Rendering Resolution",
@@ -405,7 +441,7 @@ static INLINE void libretro_set_core_options(retro_environment_t environ_cb)
    if (!environ_cb)
       return;
 
-   if (environ_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && (version == 1))
+   if (environ_cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && (version >= 1))
    {
       struct retro_core_options_intl core_options_intl;
       unsigned language = 0;

@@ -22,7 +22,7 @@ typedef struct vector_type {
 extern unsigned char rom[8192];
 extern unsigned char get_cart(unsigned pos);
 extern void set_cart(unsigned pos, unsigned char data);
-extern void vecx_dac_set_buffer(int16_t *buffer);
+extern void vecx_snd_set_buffer(int16_t *buffer);
 
 extern void vecx_snd_push(unsigned samps);
 

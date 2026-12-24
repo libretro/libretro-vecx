@@ -35,8 +35,6 @@ static const int16_t vtable[16] = { // Volume Table
 };
 
 static psg_t psg; // PSG Context
-static int16_t *psgbuf = NULL; // Buffer for raw PSG output samples
-static size_t bufpos = 0; // Keep track of the position in the PSG output buffer
 
 // Reset the Envelope step and volume depending on the currently selected shape
 static void vecx_psg_env_reset(void) {
@@ -58,16 +56,6 @@ static void vecx_psg_env_reset(void) {
         // If the Attack bit is set, start from the bottom. Otherwise, the top.
         psg.evol = psg.reg[13] & 0x04 ? 0 : 15;
     }
-}
-
-
-void vecx_psg_set_buffer(int16_t *ptr) {
-    psgbuf = ptr;
-}
-
-// Grab the pointer to the PSG's buffer
-void vecx_psg_reset_buffer(void) {
-    bufpos = 0;
 }
 
 // Set initial values
@@ -212,8 +200,8 @@ void vecx_psg_set_reg(uint8_t r) {
     psg.rlatch = r;
 }
 
-// Execute a PSG cycle
-size_t vecx_psg_exec(void) {
+// Execute a PSG cycle and return the mixed sample
+int16_t vecx_psg_exec(void) {
     int i = 0;
     int16_t vol = 0; // Initial output volume of this sample
 
@@ -270,10 +258,7 @@ size_t vecx_psg_exec(void) {
             vol += psg.emode[i] ? vtable[psg.evol] : vtable[psg.amplitude[i]];
     }
 
-    // Add the mixed sample to the output buffer and increment the position
-    psgbuf[bufpos++] = vol;
-
-    return 1; // Return 1, signifying that a sample has been generated
+    return vol;
 }
 
 void vecx_psg_state_load(psg_t *st_psg) {

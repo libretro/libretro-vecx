@@ -1,0 +1,138 @@
+# Regression lane: every renderer draws the same picture, and draws it
+# without asking the GPU for anything.
+#
+# hw_host is a headless frontend: OpenGL of every flavour through EGL on
+# Mesa's software rasterizer, Vulkan on lavapipe under the validation
+# layer, and with check-d3d Direct3D under Wine.  It plays the game in the
+# console's own ROM, so no content is needed.  check fails when
+#   - the software picture is not the same drawn into memory the frontend
+#     lends, whatever its rows' length, or in another pixel format
+#   - a renderer falls back to software, raises an error, asks the context
+#     for its state while drawing, or draws another picture than ES3; one
+#     whose first row is the top one may differ by the pixels an edge goes
+#     right through the middle of
+#   - Auto does not follow the frontend's video driver
+#   - a frame reaches the upscaler without depth and motion, or following
+#     the motion back does not find the last picture
+#   - an option changed while playing gives a frame larger than the
+#     frontend was told of
+#
+#   make -f Makefile.libretro
+#   make -C tests/hw_host check
+#
+# Needs Mesa's EGL and Vulkan software drivers and the validation layer
+# (libegl1-mesa-dev, mesa-vulkan-drivers, libvulkan-dev,
+# vulkan-validationlayers).  SAN= builds the host under a sanitizer, to be
+# paired with a core built the same way.
+
+CORE   ?= ../../vecx_libretro.so
+CFLAGS ?= -O1 -g -Wall -W -Wno-unused-parameter
+CFLAGS += -I../../libretro-common/include
+ifneq ($(SAN),)
+CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer
+endif
+LVP    ?= /usr/share/vulkan/icd.d/lvp_icd.json
+# the title, the game's start, play
+PLAY   ?= frames=1000 press=200 dump=101,303,604,703,804,993 vecx_res_hw=434x540
+UPSCALE ?= frames=1000 press=200 follow=700 upscale=412x512
+RUN     = run() { "$$@" >check.txt 2>check.log || { cat check.txt check.log; echo "FAILED: $$*"; exit 1; }; }
+
+all: hw_host
+
+hw_host: hw_host.c hw_host_vk.c hw_host.h
+	$(CC) $(CFLAGS) -o $@ hw_host.c hw_host_vk.c -ldl -lEGL -lvulkan -lm
+
+check: all
+	@$(RUN); export VK_ICD_FILENAMES=$(LVP) HOST_VK_VALIDATE=1; h="./hw_host $(CORE)"; \
+	for m in 1 4; do \
+	   run $$h $(PLAY) out=check_s$$m vecx_renderer=software vecx_res_multi=$$m; \
+	   for how in lend=0 lend=37 no565=1 nodupe=1; do \
+	      run $$h $(PLAY) out=check_cmp vecx_renderer=software vecx_res_multi=$$m $$how against=check_s$$m near=0; \
+	   done; \
+	done; echo "software: the same picture lent, padded and in either format"; \
+	run $$h $(PLAY) out=check_es3 vecx_renderer=es3 expect="drawing as ES3"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=gl1 against=check_es3 expect="drawing as OpenGL 1.x"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=arb2 against=check_es3 expect="drawing as ARB2"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es2 against=check_es3 expect="drawing as ES2"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es31 against=check_es3 expect="persistent stream"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=vulkan against=check_es3 off=300 expect="Vulkan renderer"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es31 without=glBufferStorage against=check_es3 expect="mapped stream"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es31 without=glMapBufferRange expect="could not start"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es2 without=glMapBuffer against=check_es3 expect="drawing as ES2"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es2 without=glCreateShader against=check_es3 expect="drawing as ARB2"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es2 without=glGenBuffers against=check_es3 expect="drawing as OpenGL 1.x"; \
+	echo "hardware: OpenGL 1.x to 4.x and Vulkan draw one picture"; \
+	run $$h $(PLAY) out=check_br vecx_renderer=es3 vecx_line_brightness=20 vecx_bloom_width=16x vecx_line_color=Green; \
+	for r in gl1 arb2 vulkan; do \
+	   run $$h $(PLAY) out=check_cmp vecx_renderer=$$r vecx_line_brightness=20 vecx_bloom_width=16x \
+	      vecx_line_color=Green against=check_br near=6 off=600; \
+	done; \
+	run $$h $(PLAY) out=check_hdr hdr=1 vecx_renderer=es3 vecx_color_format=hdr10; \
+	for r in es31 vulkan; do \
+	   run $$h $(PLAY) out=check_cmp hdr=1 vecx_renderer=$$r vecx_color_format=hdr10 against=check_hdr off=300; \
+	done; \
+	run $$h $(PLAY) out=check_cmp hdr=0 vecx_renderer=es3 vecx_color_format=hdr10 against=check_es3; \
+	echo "brighter than white, and as HDR10, alike too"; \
+	run $$h frames=60 driver=none expect="drawing in software"; \
+	run $$h frames=60 driver=gl expect="drawing as ES2"; \
+	run $$h frames=60 driver=core expect="drawing as ES3.1"; \
+	run $$h frames=60 driver=vulkan expect="Vulkan renderer"; \
+	run $$h frames=60 driver=vulkan vecx_renderer=es3 expect="is not available here"; \
+	run $$h frames=60 vecx_renderer=es3 without=glDrawElements expect="could not start"; \
+	run $$h $(PLAY) out=check_cmp vecx_renderer=es3 without=glDrawElements against=check_s1 near=0; \
+	echo "Auto follows the driver, and software takes over"; \
+	run $$h $(UPSCALE) vecx_renderer=vulkan; \
+	grep -q '^option vecx_res_hw hidden' check.txt \
+	   || { echo "FAILED: the resolution stayed on show under the upscaler"; exit 1; }; grep '^upscaler' check.txt; \
+	run $$h $(UPSCALE) vecx_renderer=vulkan hdr=1 vecx_color_format=hdr10; \
+	for r in es3 es31 vulkan software; do \
+	   run $$h frames=400 vecx_renderer=$$r set=vecx_res_hw:1648x2048@100 set=vecx_res_multi:4@100 \
+	      set=vecx_line_width:9@200 set=vecx_res_hw:434x540@250 save=150 load=300; \
+	   grep -q '^av info' check.txt || { echo "FAILED: $$r grew past what the frontend was told"; exit 1; }; \
+	done; \
+	for n in 4 50; do HOST_VK_SKIP=$$n run $$h frames=400 vecx_renderer=vulkan; done; \
+	run $$h frames=600 press=200 unread=1 vecx_renderer=es31; \
+	echo "hw_host: passed"
+
+# The Direct3D renderers, with the Windows core under Wine: wined3d for 9
+# and 11, vkd3d-proton for 12, whose two DLLs are looked for in VKD3D (what
+# Wine 9 has of its own does not take DXIL).  Needs a display (xvfb-run).
+#
+#   make -f Makefile.libretro platform=win CC=x86_64-w64-mingw32-gcc
+#   xvfb-run make -C tests/hw_host check-d3d VKD3D=/path/to/vkd3d-proton/x64
+MINGW  ?= x86_64-w64-mingw32-gcc
+DLL    ?= ../../vecx_libretro.dll
+VKD3D  ?= .
+WINE   ?= env -i HOME="$$HOME" PATH="$$PATH" DISPLAY="$$DISPLAY" XAUTHORITY="$$XAUTHORITY" WINEPREFIX="$(abspath .)/check_wine" \
+	WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;d3d12,d3d12core=n,b" VK_ICD_FILENAMES=$(LVP)
+D3DHOST = $(WINE) wine hw_host_d3d.exe $(DLL)
+
+hw_host_d3d.exe: hw_host.c hw_host_d3d.c hw_host.h
+	$(MINGW) -O1 -g -Wall -W -Wno-unused-parameter -DHOST_D3D -I../../libretro-common/include \
+	   -o $@ hw_host.c hw_host_d3d.c -ld3d9 -ld3d11 -ld3d12 -ldxguid -static-libgcc
+
+check-d3d: hw_host_d3d.exe
+	@for f in d3d12.dll d3d12core.dll; do [ $(VKD3D)/$$f -ef $$f ] || cp $(VKD3D)/$$f . || exit 1; done; \
+	test -f check_es3_0993.ppm || { echo "run check first: its pictures are what these are held up against"; exit 1; }; \
+	$(RUN); \
+	run $(D3DHOST) $(PLAY) out=check_cmp vecx_renderer=software against=check_s1 near=0; \
+	for r in d3d9 d3d11 d3d12; do \
+	   run $(D3DHOST) $(PLAY) out=check_cmp driver=$$r against=check_es3 off=300 expect="Direct3D"; \
+	   echo "$$r: $$(grep -c '^against' check.txt) pictures like OpenGL's"; \
+	   run $(D3DHOST) $(PLAY) out=check_cmp driver=$$r vecx_line_brightness=20 vecx_bloom_width=16x \
+	      vecx_line_color=Green against=check_br near=6 off=600; \
+	   run $(D3DHOST) frames=400 driver=$$r set=vecx_res_hw:1648x2048@100 set=vecx_res_hw:434x540@250; \
+	done; \
+	for r in d3d11 d3d12; do \
+	   run $(D3DHOST) $(PLAY) out=check_cmp driver=$$r hdr=1 vecx_color_format=hdr10 against=check_hdr off=300; \
+	   run $(WINE) HOST_D3D_V1=1 wine hw_host_d3d.exe $(DLL) $(PLAY) out=check_cmp driver=$$r \
+	      against=check_es3 off=300 expect="interface version 1"; \
+	done; \
+	run $(D3DHOST) $(UPSCALE) driver=d3d12; grep '^upscaler' check.txt; \
+	echo "hw_host: Direct3D passed"
+
+clean:
+	rm -f hw_host hw_host_d3d.exe d3d12.dll d3d12core.dll check_*.ppm check.txt check.log vkd3d-proton.cache
+	rm -rf check_wine
+
+.PHONY: all check check-d3d clean

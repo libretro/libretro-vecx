@@ -9,7 +9,7 @@ include $(CORE_DIR)/Makefile.common
 COREFLAGS   := -ffast-math $(COREDEFINES) $(INCFLAGS)
 GIT_VERSION := " $(shell git rev-parse --short HEAD || echo unknown)"
 ifneq ($(GIT_VERSION)," unknown")
-  COREFLAGS += -DGIT_VERSION=\"$(GIT_VERSION)\" -DHAVE_OPENGLES=1
+  COREFLAGS += -DGIT_VERSION=\"$(GIT_VERSION)\"
 endif
 
 include $(CLEAR_VARS)
