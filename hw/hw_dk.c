@@ -13,8 +13,9 @@
  *
  * The vertices are written straight into memory the GPU reads, and the
  * image is handed over as it is.  What every frame draws with is bound
- * once, in init: a queue keeps its state.  The shaders are DKSH, Maxwell's
- * own code, that the tree carries (hw/dksh).
+ * once, in init: a queue keeps its state.  The shaders are DKSH, the GPU's
+ * own code, that the tree carries: Maxwell's for the Switch (hw/dksh) and
+ * Ampere's for the Switch 2 (hw/dksh2).
  *
  * deko3d is a library, linked with the frontend.  One built without its
  * deko3d driver has none, so the functions are weak here, and where they
@@ -31,8 +32,14 @@
 #include "libretro_deko3d.h"
 #include "hw_rhi.h"
 
+/* the same for either console's GPU */
+#ifdef __SWITCH2__
+#include "dksh2/line_vert.h"
+#include "dksh2/line_frag.h"
+#else
 #include "dksh/line_vert.h"
 #include "dksh/line_frag.h"
+#endif
 
 #define DKF_LIST \
    DKF(dkMemBlockCreate) DKF(dkMemBlockDestroy) DKF(dkMemBlockGetCpuAddr) DKF(dkMemBlockGetGpuAddr) \

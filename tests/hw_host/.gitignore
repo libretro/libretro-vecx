@@ -8,5 +8,3 @@ check.log
 hw_host_dk
 *.a
 *.so
-hw_host_dk_s2
-s2/

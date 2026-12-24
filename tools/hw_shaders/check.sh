@@ -8,7 +8,7 @@ src="$here/../../hw/shaders"
 out="$here/../../hw"
 fail=0
 n=0
-for h in "$out"/spirv/*.h "$out"/dxbc/*.h "$out"/dxil/*.h "$out"/dksh/*.h; do
+for h in "$out"/spirv/*.h "$out"/dxbc/*.h "$out"/dxil/*.h "$out"/dksh/*.h "$out"/dksh2/*.h; do
 	[ -f "$h" ] || continue
 	file=$(sed -n '1s|^/\* \([^ ]*\) - made by.*|\1|p' "$h")
 	want=$(sed -n 's|^ \* source-sha256: ||p' "$h")
@@ -25,7 +25,7 @@ for need in spirv/line_vert.h spirv/line_frag.h spirv/motion_vert.h spirv/motion
             dxbc/line_vert.h dxbc/line_frag.h dxbc/screen_vert.h dxbc/encode_frag.h \
             dxil/line_vert.h dxil/line_frag.h dxil/motion_vert.h dxil/motion_frag.h \
             dxil/screen_vert.h dxil/encode_frag.h \
-            dksh/line_vert.h dksh/line_frag.h; do
+            dksh/line_vert.h dksh/line_frag.h dksh2/line_vert.h dksh2/line_frag.h; do
 	[ -f "$out/$need" ] || { echo "MISSING  $need"; fail=1; }
 done
 # and nothing of the toolchain's intermediate language is in the tree
