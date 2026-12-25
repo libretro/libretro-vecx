@@ -63,6 +63,9 @@ struct retro_core_option_definition option_defs_us[] = {
 #ifdef HAVE_HW_DEKO3D
          { "deko3d",   "deko3d" },
 #endif
+#ifdef HAVE_HW_METAL
+         { "metal",    "Metal" },
+#endif
          { NULL, NULL },
       },
       "auto"
@@ -70,7 +73,7 @@ struct retro_core_option_definition option_defs_us[] = {
    {
       "vecx_color_format",
       "Color Format (Restart Required)",
-      "'30-bit (HDR10)' lets crossing lines, resting points and bright lines go above white. It needs HDR switched on in the frontend, and the ES3, ES3.1 (OpenGL Core), Vulkan, Direct3D 11 or Direct3D 12 renderer; anything else draws in 24-bit.",
+      "'30-bit (HDR10)' lets crossing lines, resting points and bright lines go above white. It needs HDR switched on in the frontend, and the ES3, ES3.1 (OpenGL Core), Vulkan, Direct3D 11, Direct3D 12 or Metal renderer; anything else draws in 24-bit.",
       {
          { "24bit", "24-bit" },
          { "hdr10", "30-bit (HDR10)" },

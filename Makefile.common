@@ -20,22 +20,28 @@ SOURCES_C  := $(CORE_DIR)/e6809.c \
               $(CORE_DIR)/vecx.c
 
 # Hardware renderers (hw).  HAS_GPU builds what they share and OpenGL, or
-# with GLES=1 OpenGL ES; the others are switches of their own, set by the
-# platform in Makefile.libretro.  All are reached through the frontend, so
+# with GLES=1 OpenGL ES, which HAVE_HW_GL=0 leaves out; the others are
+# switches of their own, set by the platform in Makefile.libretro.  All are reached through the frontend, so
 # none needs a system header or library; but OpenGL ES 2.0's own functions
 # are linked, for frontends that cannot look them up.  Vulkan, Direct3D 11
-# and 12 and deko3d carry their shaders as SPIR-V, DXBC, DXIL and DKSH
-# (tools/hw_shaders/compile.sh makes them) and link no shader compiler.
+# and 12, deko3d and Metal carry their shaders as SPIR-V, DXBC, DXIL, DKSH
+# and AIR (tools/hw_shaders/compile.sh makes them) and link no shader compiler.
 # deko3d is the exception: it needs devkitPro's header, and its library is
 # the frontend's to link.  One without it still links with the core, which
-# then draws with another renderer.
+# then draws with another renderer.  Metal needs the Objective-C runtime,
+# its headers and no others: a build that is not for an Apple system says
+# where it has stand-ins for them (METAL_HEADERS, as tests/hw_host does).
 ifeq ($(HAS_GPU), 1)
+   HAVE_HW_GL     ?= 1
    HAVE_HW_VULKAN ?= 1
-   COREDEFINES += -DHAVE_HW_RENDER -DHAVE_HW_GL
-   SOURCES_C   += $(CORE_DIR)/hw/hw_main.c \
-                  $(CORE_DIR)/hw/hw_gl.c
-   ifeq ($(GLES), 1)
-      COREDEFINES += -DHAVE_OPENGLES
+   COREDEFINES += -DHAVE_HW_RENDER
+   SOURCES_C   += $(CORE_DIR)/hw/hw_main.c
+   ifeq ($(HAVE_HW_GL), 1)
+      COREDEFINES += -DHAVE_HW_GL
+      SOURCES_C   += $(CORE_DIR)/hw/hw_gl.c
+      ifeq ($(GLES), 1)
+         COREDEFINES += -DHAVE_OPENGLES
+      endif
    endif
    ifeq ($(HAVE_HW_VULKAN), 1)
       COREDEFINES += -DHAVE_HW_VULKAN
@@ -57,5 +63,12 @@ ifeq ($(HAS_GPU), 1)
    ifeq ($(HAVE_HW_DEKO3D), 1)
       COREDEFINES += -DHAVE_HW_DEKO3D
       SOURCES_C   += $(CORE_DIR)/hw/hw_dk.c
+   endif
+   ifeq ($(HAVE_HW_METAL), 1)
+      COREDEFINES += -DHAVE_HW_METAL
+      SOURCES_C   += $(CORE_DIR)/hw/hw_metal.c
+      ifneq ($(METAL_HEADERS),)
+         INCFLAGS += -isystem $(METAL_HEADERS)
+      endif
    endif
 endif

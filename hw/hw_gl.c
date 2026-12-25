@@ -171,7 +171,6 @@ static struct
    GLint u_grade;
 } gl;
 
-enum vhw_renderer vhw_gl_mode = VHW_ES2;
 
 /* --- shaders ------------------------------------------------------------ */
 

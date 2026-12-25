@@ -1,7 +1,7 @@
 /*
  * hw_rhi.h: the line between what turns the Vectrex's list of vectors
  * into quads (hw_main.c) and the renderers that draw them (hw_gl.c,
- * hw_vk.c, hw_d3d9.c, hw_d3d11.c, hw_d3d12.c, hw_dk.c).
+ * hw_vk.c, hw_d3d9.c, hw_d3d11.c, hw_d3d12.c, hw_dk.c, hw_metal.c).
  *
  * A frame is one stream of quads, written straight into memory the
  * renderer lends, drawn twice: wide and dim for the glow, then narrow
@@ -30,8 +30,11 @@ typedef struct vhw_vertex
 #define VHW_CENTRE 20480
 #define VHW_OFFSET 16384.0f
 
-/* Indices are 16 bit: more quads than this are drawn in pieces */
+/* Indices are 16 bit: more quads than this are drawn in pieces.  A test
+ * asks for fewer. */
+#ifndef VHW_QUADS_PER_DRAW
 #define VHW_QUADS_PER_DRAW 16384u
+#endif
 
 /* what the shaders are given for a pass, as it lies in their block */
 typedef struct vhw_pass
@@ -86,7 +89,8 @@ enum vhw_renderer
    VHW_D3D9,
    VHW_D3D11,
    VHW_D3D12,
-   VHW_DEKO3D
+   VHW_DEKO3D,
+   VHW_METAL
 };
 
 extern const vhw_backend_t vhw_backend_gl;
@@ -95,6 +99,7 @@ extern const vhw_backend_t vhw_backend_d3d9;
 extern const vhw_backend_t vhw_backend_d3d11;
 extern const vhw_backend_t vhw_backend_d3d12;
 extern const vhw_backend_t vhw_backend_dk;
+extern const vhw_backend_t vhw_backend_metal;
 
 /* --- hw_main.c, for the renderers --------------------------------------- */
 

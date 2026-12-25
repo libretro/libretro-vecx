@@ -39,6 +39,7 @@ vhw_settings_t vhw_settings =
 struct retro_hw_render_callback vhw_render_cb;
 const struct retro_hw_render_upscaler_interface *vhw_upscaler;
 int vhw_hdr;
+enum vhw_renderer vhw_gl_mode = VHW_ES2;
 const unsigned char *const vhw_dot[VHW_PASSES] = { BloomImage, DotImage };
 
 static retro_environment_t environ_cb;
@@ -159,6 +160,11 @@ static int select_renderer(enum vhw_renderer r)
          backend = &vhw_backend_dk;
          break;
 #endif
+#ifdef HAVE_HW_METAL
+      case VHW_METAL:
+         backend = &vhw_backend_metal;
+         break;
+#endif
       default:
          break;
    }
@@ -252,6 +258,14 @@ static int try_renderer(enum vhw_renderer r)
          /* the device's origin is the upper left: libretro_deko3d.h */
          vhw_render_cb.bottom_left_origin = false;
          break;
+      case VHW_METAL:
+         vhw_render_cb.context_type       = RETRO_HW_CONTEXT_METAL;
+         /* the first row of a texture is the top one: libretro_metal.h */
+         vhw_render_cb.bottom_left_origin = false;
+         /* a frontend that restarts its video keeps the device and the
+          * queue, and all that was made on them */
+         vhw_render_cb.cache_context      = true;
+         break;
       default:
          select_renderer(VHW_SOFTWARE);
          return 0;
@@ -282,7 +296,7 @@ int vhw_negotiate(retro_environment_t cb, retro_log_printf_t log, const char *na
       { "gl1",    VHW_GL1 },    { "arb2",  VHW_ARB2 },  { "es2",   VHW_ES2 },
       { "es3",    VHW_ES3 },    { "es31",  VHW_ES31 },  { "vulkan", VHW_VULKAN },
       { "d3d9",   VHW_D3D9 },   { "d3d11", VHW_D3D11 }, { "d3d12", VHW_D3D12 },
-      { "deko3d", VHW_DEKO3D }
+      { "deko3d", VHW_DEKO3D }, { "metal", VHW_METAL }
    };
    enum vhw_renderer want = VHW_SOFTWARE;
    int is_auto = !strcmp(name, "auto");
@@ -325,6 +339,7 @@ int vhw_negotiate(retro_environment_t cb, retro_log_printf_t log, const char *na
          case RETRO_HW_CONTEXT_D3D11:            want = VHW_D3D11;  break;
          case RETRO_HW_CONTEXT_D3D12:            want = VHW_D3D12;  break;
          case RETRO_HW_CONTEXT_DEKO3D:           want = VHW_DEKO3D; break;
+         case RETRO_HW_CONTEXT_METAL:            want = VHW_METAL;  break;
          default: break;
       }
    }
