@@ -1,0 +1,158 @@
+name: Metal
+
+# The Metal renderer, twice.  On Linux it draws on a stand-in for Metal
+# that holds it to Metal's rules and runs the AIR of hw/air, and is held up
+# against OpenGL.  On a Mac it draws on Metal itself: whether Apple's Metal
+# takes that AIR only shows there.  The pictures it has to match are the
+# ones OpenGL drew in the first job.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stand-in:
+    name: On a stand-in for Metal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the software GPU drivers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri mesa-vulkan-drivers \
+            libvulkan-dev vulkan-validationlayers clang llvm
+
+      - name: Shader bytecode matches its sources
+        run: tools/hw_shaders/check.sh
+
+      - name: The renderer is C89
+        run: |
+          gcc -std=c89 -pedantic -Werror=pedantic -Werror=declaration-after-statement -Wno-long-long \
+            -Wall -Wextra -Wno-unused-parameter -Werror -fsyntax-only -I. -Ilibretro-common/include \
+            -isystem tests/hw_host/metal -DHAVE_HW_RENDER -DHAVE_HW_METAL hw/hw_metal.c hw/hw_main.c
+
+      - name: A core with the Metal renderer alone links
+        run: |
+          make -f Makefile.libretro -j"$(nproc)" HAVE_HW_GL=0 HAVE_HW_VULKAN=0 HAVE_HW_METAL=1 \
+            METAL_HEADERS=tests/hw_host/metal
+          nm -D --undefined-only vecx_libretro.so | awk '{print $2}' > undefined.txt
+          if grep -E '^(vhw_|vk|gl[A-Z])' undefined.txt; then
+            echo "the core wants what only another renderer has"; exit 1
+          fi
+          make -f Makefile.libretro clean
+
+      - name: Build core
+        run: make -f Makefile.libretro -j"$(nproc)"
+
+      - name: Every renderer draws one picture
+        run: |
+          set -o pipefail
+          make -C tests/hw_host check 2>&1 | tee check-out.txt
+
+      - name: Metal draws it too
+        run: |
+          set -o pipefail
+          make -C tests/hw_host check-metal 2>&1 | tee check-out.txt
+
+      - name: The pictures the Mac has to match
+        uses: actions/upload-artifact@v4
+        with:
+          name: opengl-pictures
+          path: |
+            tests/hw_host/check_*.ppm
+            !tests/hw_host/check_cmp_*.ppm
+            !tests/hw_host/check_mtl_*.ppm
+          if-no-files-found: error
+
+      - name: And writes nowhere it should not
+        run: |
+          set -o pipefail
+          make -C tests/hw_host check-metal-san 2>&1 | tee check-out.txt
+
+      # what went wrong, where it is read without signing in: the end of the
+      # output as an annotation on the run's page
+      - name: What failed
+        if: failure()
+        run: |
+          [ -f check-out.txt ] || exit 0
+          echo "::error title=Metal on the stand-in::$(tail -n 60 check-out.txt | cut -c1-240 \
+            | sed 's/%/%25/g' | tr -d '\r' | awk '{ printf "%s%%0A", $0 }')"
+
+  mac:
+    name: On a Mac's GPU
+    needs: stand-in
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build core
+        run: |
+          set -o pipefail
+          make -f Makefile.libretro -j"$(sysctl -n hw.ncpu)" platform=osx 2>&1 | tee check-out.txt
+
+      - name: The core links the Objective-C runtime, and not Metal
+        run: |
+          otool -L vecx_libretro.dylib | tee imports.txt
+          grep -q libobjc imports.txt
+          ! grep -i 'Metal' imports.txt
+
+      - name: The pictures OpenGL drew
+        uses: actions/download-artifact@v4
+        with:
+          name: opengl-pictures
+          path: tests/hw_host
+
+      - name: Draw and compare, under Metal's API validation
+        run: |
+          make -C tests/hw_host check-metal-mac 2>&1 | tee check-out.txt || true
+          rc=${PIPESTATUS[0]}
+          if grep -q 'no Metal device here' check-out.txt; then
+            echo "::warning::no Metal device on this runner; nothing was drawn"
+            exit 0
+          fi
+          exit "$rc"
+
+      - name: What failed
+        if: failure()
+        run: |
+          [ -f check-out.txt ] || exit 0
+          echo "::error title=Metal on a Mac::$(tail -n 80 check-out.txt | cut -c1-240 \
+            | sed 's/%/%25/g' | tr -d '\r' | awk '{ printf "%s%%0A", $0 }')"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metal-pictures
+          path: |
+            tests/hw_host/check_mac*.ppm
+            tests/hw_host/check.txt
+            tests/hw_host/check.log
+          if-no-files-found: ignore
+
+      # last, for it leaves another system's objects behind
+      - name: iOS and tvOS cores build
+        if: always()
+        run: |
+          for p in ios-arm64:iphoneos tvos-arm64:appletvos; do
+            make -f Makefile.libretro clean platform=osx
+            rc=0
+            make -f Makefile.libretro -j"$(sysctl -n hw.ncpu)" platform="${p%%:*}" \
+              IOSSDK="$(xcrun --sdk "${p##*:}" --show-sdk-path)" > build.txt 2>&1 || rc=$?
+            tail -n 5 build.txt
+            if [ "$rc" != 0 ]; then
+              echo "::error title=${p%%:*}::$(tail -n 40 build.txt | cut -c1-240 \
+                | sed 's/%/%25/g' | tr -d '\r' | awk '{ printf "%s%%0A", $0 }')"
+              exit "$rc"
+            fi
+          done
