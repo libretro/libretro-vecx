@@ -27,6 +27,21 @@ const struct retro_hw_render_interface *host_d3d_interface(void);
 int  host_d3d_read(unsigned char *rgb, unsigned w, unsigned h);
 int  host_d3d_motion(const struct retro_hw_upscaler_inputs *in, float *to, unsigned w, unsigned h);
 
+/* Metal: on Metal itself on a Mac, and elsewhere on the stand-in for it
+ * in metal/, going about frames as RetroArch's driver does
+ * (gfx/drivers/metal.m).  Built in with HOST_METAL, alone. */
+/* 1, 0 when it failed, -1 when the machine has no Metal device */
+int  host_mtl_start(void);
+/* before the core's context goes: nothing of the frontend's is on the GPU */
+void host_mtl_leave(void);
+int  host_mtl_stop(void);
+const struct retro_hw_render_interface *host_mtl_interface(void);
+/* what is drawn from now on is to be looked at, soon */
+void host_mtl_draw(int on);
+/* video_refresh with a picture, or with none: the last is shown again.
+ * rgb: where the frame goes, or NULL.  0 when there was none to read. */
+int  host_mtl_show(unsigned char *rgb, unsigned w, unsigned h);
+
 /* deko3d, with devkitPro's own library and OpenGL for the GPU.  Built in
  * with HOST_DEKO3D. */
 int  host_dk_start(void);

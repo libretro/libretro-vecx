@@ -8,3 +8,6 @@ check.log
 hw_host_dk
 *.a
 *.so
+hw_host_mtl
+hw_host_mtl_mac
+metal/native/

@@ -2,15 +2,21 @@
  * hw_host.c: a headless libretro frontend for the renderers.
  *
  * It gives the core the context it asks for - OpenGL of any flavour
- * through EGL on Mesa's software rasterizer, Vulkan on lavapipe, and
- * built for Windows Direct3D under Wine - runs the game that is in the
+ * through EGL on Mesa's software rasterizer, Vulkan on lavapipe, built
+ * for Windows Direct3D under Wine, and built for it Metal - runs the game that is in the
  * console's own ROM, and measures the frames.
  *
  *   hw_host <core> [frames=N] [out=prefix] [dump=a,b,c] [hash=1]
- *           [against=prefix [near=N] [off=N]] [driver=none|gl|core|vulkan|d3d11|deko3d|...]
+ *           [against=prefix [near=N] [off=N]] [driver=none|gl|core|vulkan|d3d11|deko3d|metal|...]
  *           [lend=N] [nodupe=1] [no1555=1] [no565=1] [upscale=WxH [follow=N]] [hdr=1] [unread=1]
  *           [without=start of a function's name] [set=key:value@frame ...] [save=N load=N] [press=N]
+ *           [lose=N] [again=N] [close=1]
  *           [expect=text in the log] [option=value ...]
+ *
+ * lose: at that frame the context goes and another comes.  again: every
+ * frame is run ahead, N times unseen and once shown, and taken back.  close:
+ * against holds a pixel to what is next to it as well, for a GPU that
+ * puts an edge a little beside where the other did.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +31,11 @@
 #define dlerror()         "it did not load"
 #else
 #include <dlfcn.h>
+#endif
+/* Metal's is built alone: a Mac has no EGL */
+#if defined(HOST_D3D) || defined(HOST_METAL)
+#define HOST_NO_GL
+#else
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GL/gl.h>
@@ -69,10 +80,14 @@ static unsigned frame_no, frames = 300, calls, pictures, failures;
 static unsigned dumps[16], num_dumps, next_dump, dump_no, compared;
 static const char *out_prefix = "frame", *against, *expect, *without;
 static int near_enough = 3, off_most, saw_expected, want_hdr, no_dupe, no_1555, no_565, unread, want_hash;
-static int press_at = -1;
+static int press_at = -1, lose_at = -1, again, rehearsal, close_enough;
 static uint32_t picture_hash = 2166136261u, sound_hash = 2166136261u;
 static unsigned long sound_frames;
 static unsigned char hdr_to8[1024];
+
+#ifdef HOST_METAL
+static int mtl_shown;       /* the frontend has a picture of the core's */
+#endif
 
 /* the memory lent to the software renderer: lend is how much longer than
  * the picture its rows are, in pixels, -1 not at all */
@@ -141,7 +156,7 @@ float host_half(unsigned h)
 
 /* --- OpenGL ------------------------------------------------------------- */
 
-#ifndef HOST_D3D
+#ifndef HOST_NO_GL
 static EGLDisplay dpy = EGL_NO_DISPLAY;
 static EGLContext ctx;
 static GLuint fbo, fbo_tex;
@@ -369,6 +384,8 @@ static void check_upscaler(const unsigned char *rgb, unsigned w, unsigned h)
    mv = (float *)malloc(sizeof(float) * 2 * w * h);
 #ifdef HOST_D3D
    ok = host_d3d_motion(&up_inputs, mv, w, h);
+#elif defined(HOST_METAL)
+   ok = 0;        /* there is no upscaler on Metal */
 #else
    ok = host_vk_motion(&up_inputs, mv, w, h);
 #endif
@@ -416,6 +433,8 @@ static bool accepts(enum retro_hw_context_type type)
 {
 #ifdef HOST_D3D
    return type == RETRO_HW_CONTEXT_D3D9 || type == RETRO_HW_CONTEXT_D3D11 || type == RETRO_HW_CONTEXT_D3D12;
+#elif defined(HOST_METAL)
+   return type == RETRO_HW_CONTEXT_METAL && preferred != RETRO_HW_CONTEXT_NONE;
 #else
    bool gl = type == RETRO_HW_CONTEXT_OPENGL || type == RETRO_HW_CONTEXT_OPENGL_CORE
       || type == RETRO_HW_CONTEXT_OPENGLES2 || type == RETRO_HW_CONTEXT_OPENGLES3
@@ -497,7 +516,7 @@ static bool environment(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
          av = *(const struct retro_system_av_info *)data;
          printf("av info %ux%u\n", av.geometry.max_width, av.geometry.max_height);
-#ifndef HOST_D3D
+#ifndef HOST_NO_GL
          if (dpy != EGL_NO_DISPLAY)
          {
             /* the video driver starts again */
@@ -536,7 +555,7 @@ static bool environment(unsigned cmd, void *data)
          struct retro_hw_render_callback *cb = (struct retro_hw_render_callback *)data;
          if (!accepts(cb->context_type))
             return false;
-#ifndef HOST_D3D
+#ifndef HOST_NO_GL
          cb->get_current_framebuffer = get_fbo;
          cb->get_proc_address        = get_proc;
 #endif
@@ -557,6 +576,8 @@ static bool environment(unsigned cmd, void *data)
             return false;
 #ifdef HOST_D3D
          *(const struct retro_hw_render_interface **)data = host_d3d_interface();
+#elif defined(HOST_METAL)
+         *(const struct retro_hw_render_interface **)data = host_mtl_interface();
 #else
          *(const struct retro_hw_render_interface **)data = host_vk_interface();
 #ifdef HOST_DEKO3D
@@ -577,6 +598,23 @@ static bool environment(unsigned cmd, void *data)
 }
 
 /* --- the picture -------------------------------------------------------- */
+
+/* how far a pixel of one is from all there is at and around its place in
+ * the other */
+static int beside(const unsigned char *a, const unsigned char *b, unsigned w, unsigned h,
+      unsigned x, unsigned y, unsigned c)
+{
+   int v = a[((size_t)y * w + x) * 3 + c], lo = 255, hi = 0;
+   unsigned i, j;
+   for (j = y ? y - 1 : 0; j <= y + 1 && j < h; j++)
+      for (i = x ? x - 1 : 0; i <= x + 1 && i < w; i++)
+      {
+         int n = b[((size_t)j * w + i) * 3 + c];
+         if (n < lo) lo = n;
+         if (n > hi) hi = n;
+      }
+   return v < lo ? lo - v : v > hi ? v - hi : 0;
+}
 
 static void compare(const unsigned char *rgb, unsigned w, unsigned h)
 {
@@ -602,6 +640,14 @@ static void compare(const unsigned char *rgb, unsigned w, unsigned h)
    for (i = 0; i < n; i++)
    {
       int d = abs((int)rgb[i] - (int)ref[i]);
+      if (close_enough && d > near_enough)
+      {
+         unsigned x = (unsigned)(i / 3 % w), y = (unsigned)(i / 3 / w), c = (unsigned)(i % 3);
+         int back = beside(ref, rgb, w, h, x, y, c);
+         d        = beside(rgb, ref, w, h, x, y, c);
+         if (back > d)
+            d = back;
+      }
       if (d > worst)
          worst = d;
       if (d > near_enough)
@@ -621,6 +667,8 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
    int dump = 0;
 
    calls++;
+   if (rehearsal)
+      return;        /* a frontend running ahead shows only the last one */
    /* the first new picture from the frame asked for on */
    if (data && next_dump < num_dumps && frame_no >= dumps[next_dump])
    {
@@ -631,6 +679,10 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
       pictures++;
    if (data && (dump || want_hash || up_w))
       rgb = (unsigned char *)malloc((size_t)w * h * 3);
+#ifdef HOST_METAL
+   if (!data && mtl_shown && !host_mtl_show(NULL, w, h))
+      fail("frame %u: the last picture is gone", frame_no);
+#endif
 #ifdef HOST_DEKO3D
    if (!data && hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
       host_dk_repeat();
@@ -640,6 +692,8 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
       int ok = 0;
 #ifdef HOST_D3D
       ok = host_d3d_read(rgb, w, h);
+#elif defined(HOST_METAL)
+      ok = mtl_shown = host_mtl_show(rgb, w, h);
 #else
       drawing = 0;
       if (hw.context_type == RETRO_HW_CONTEXT_VULKAN)
@@ -741,8 +795,8 @@ int main(int argc, char **argv)
 {
    static const unsigned char no_cart[1] = { 0 };
    struct retro_game_info game;
-   void *so, *state = NULL;
-   size_t state_size = 0;
+   void *so, *state = NULL, *again_state = NULL;
+   size_t state_size = 0, again_size = 0;
    int i, save_at = -1, load_at = -1;
 
    if (argc < 2)
@@ -770,6 +824,9 @@ int main(int argc, char **argv)
       else if (!strcmp(argv[i], "expect"))  expect      = val;
       else if (!strcmp(argv[i], "save"))    save_at     = atoi(val);
       else if (!strcmp(argv[i], "load"))    load_at     = atoi(val);
+      else if (!strcmp(argv[i], "lose"))    lose_at     = atoi(val);
+      else if (!strcmp(argv[i], "again"))   again       = atoi(val);
+      else if (!strcmp(argv[i], "close"))   close_enough = atoi(val);
       else if (!strcmp(argv[i], "press"))   press_at    = atoi(val);
       else if (!strcmp(argv[i], "follow"))  up_from     = (unsigned)atoi(val);
       else if (!strcmp(argv[i], "upscale")) sscanf(val, "%ux%u", &up_w, &up_h);
@@ -781,7 +838,8 @@ int main(int argc, char **argv)
             : !strcmp(val, "d3d9")   ? RETRO_HW_CONTEXT_D3D9
             : !strcmp(val, "d3d11")  ? RETRO_HW_CONTEXT_D3D11
             : !strcmp(val, "d3d12")  ? RETRO_HW_CONTEXT_D3D12
-            : !strcmp(val, "deko3d") ? RETRO_HW_CONTEXT_DEKO3D : RETRO_HW_CONTEXT_DUMMY;
+            : !strcmp(val, "deko3d") ? RETRO_HW_CONTEXT_DEKO3D
+            : !strcmp(val, "metal")  ? RETRO_HW_CONTEXT_METAL : RETRO_HW_CONTEXT_DUMMY;
       else if (!strcmp(argv[i], "dump"))
       {
          char *p = val;
@@ -843,6 +901,10 @@ int main(int argc, char **argv)
       int ok;
 #ifdef HOST_D3D
       ok = host_d3d_start(hw.context_type);
+#elif defined(HOST_METAL)
+      ok = host_mtl_start();
+      if (ok < 0)
+         return 77;    /* this machine has no Metal device */
 #else
 #ifdef HOST_DEKO3D
       if (hw.context_type == RETRO_HW_CONTEXT_DEKO3D)
@@ -878,13 +940,46 @@ int main(int argc, char **argv)
          }
       if ((int)frame_no == load_at && state && !core.unserialize(state, state_size))
          fail("the state would not load");
-#ifndef HOST_D3D
+      if ((int)frame_no == lose_at && have_hw)
+      {
+#ifdef HOST_METAL
+         mtl_shown = 0;
+         host_mtl_leave();
+         hw.context_destroy();
+         if (!host_mtl_stop() || host_mtl_start() <= 0)
+            fail("Metal, as its context went");
+#else
+         hw.context_destroy();
+#endif
+         hw.context_reset();
+      }
+#ifdef HOST_METAL
+      if (have_hw)
+         host_mtl_draw(want_hash || (next_dump < num_dumps && frame_no >= dumps[next_dump]));
+#endif
+      if (again)
+      {
+         /* this frame, unseen, and then those after it */
+         rehearsal = 1;
+         core.run();
+         if (!again_size)
+            again_state = malloc(again_size = core.serialize_size());
+         if (!core.serialize(again_state, again_size))
+            fail("frame %u: the state would not save", frame_no);
+         for (j = 1; j < again; j++)
+            core.run();
+         rehearsal = 0;
+         before    = calls;
+      }
+#ifndef HOST_NO_GL
       drawing = have_hw && hw.context_type != RETRO_HW_CONTEXT_VULKAN && !vars_changed;
 #endif
       core.run();
-#ifndef HOST_D3D
+#ifndef HOST_NO_GL
       drawing = 0;
 #endif
+      if (again && !core.unserialize(again_state, again_size))
+         fail("frame %u: the state would not load", frame_no);
       if (calls != before + 1)
          fail("retro_run %u handed over %u frames", frame_no, calls - before);
       if ((int)frame_no == save_at)
@@ -913,6 +1008,10 @@ int main(int argc, char **argv)
          fail("the upscaler's inputs");
    }
 
+#ifdef HOST_METAL
+   if (have_hw)
+      host_mtl_leave();
+#endif
    core.unload_game();
    if (have_hw)
       hw.context_destroy();
@@ -920,6 +1019,9 @@ int main(int argc, char **argv)
 #ifdef HOST_D3D
    if (have_hw && !host_d3d_stop())
       fail("Direct3D");
+#elif defined(HOST_METAL)
+   if (have_hw && !host_mtl_stop())
+      fail("Metal");
 #else
    if (have_hw && hw.context_type == RETRO_HW_CONTEXT_VULKAN && !host_vk_stop())
       fail("Vulkan");
@@ -929,6 +1031,7 @@ int main(int argc, char **argv)
 #endif
 #endif
    free(state);
+   free(again_state);
    free(lent);
    free(last_rgb);
    return failures ? 1 : 0;
