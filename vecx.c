@@ -135,8 +135,13 @@ void set_cart(unsigned pos, unsigned char data)
 
 int vecx_statesz(void)
 {
-   return 1025 + (sizeof(unsigned) * 37) + (sizeof(long) * 12) +
-      e6809_statesz() + 58;
+   /* must add up to exactly what vecx_serialize() writes */
+   return e6809_statesz() +
+      (sizeof(uint16_t) * 25) + (sizeof(uint8_t) * 20) + /* PSG */
+      sizeof(vecx_ram) +
+      (sizeof(int) * 38) +                               /* VIA, analog */
+      (sizeof(long) * 10) +                              /* beam, vector counts */
+      sizeof(alg_vector_color);
 }
 
 /* hide all the ugly at the bottom.
