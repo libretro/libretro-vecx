@@ -135,8 +135,8 @@ void set_cart(unsigned pos, unsigned char data)
 
 int vecx_statesz(void)
 {
-   return 1025 + (sizeof(unsigned) * 37) + (sizeof(long) * 12) +
-      e6809_statesz() + 58;
+   return 1025 + (sizeof(unsigned) * 38) + (sizeof(long) * 10) +
+      e6809_statesz() + 70;
 }
 
 /* hide all the ugly at the bottom.
